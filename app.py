@@ -144,7 +144,7 @@ C_GRIS     = "#9A9AA8"
 C_SURTITRE = "#F0C99B"
 
 DEDICACE_DEFAUT = (
-    "Cette histoire a ete creee specialement pour toi. "
+    "Cette histoire a été créee specialement pour toi. "
     "Que tu la lises mille fois, elle sera toujours la tienne."
 )
 
