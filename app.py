@@ -1180,7 +1180,7 @@ def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
     pages    = fetch_pages(histoire_id)
     titre    = histoire.get("titre", "Mon livre")
     # Nombre de scenes dynamique : 12 (0-3 ans) ou 16 (3-6 ans), plafond de securite 24.
-pages_ok = [p for p in pages if p.get("image_url")][:24]
+    pages_ok = [p for p in pages if p.get("image_url")][:24]
 
     if not pages_ok:
         raise ValueError("Aucune page avec image_url trouvee.")
