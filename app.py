@@ -2,7 +2,6 @@
 API Flask - Assemblage PDF livre illustre (version IMPRESSION Gelato)
 POST /generate-pdf  { "histoire_id": "uuid" }
 Reponse : { "pdf_url": "...", "cover_url": "..." }
-
 Format Gelato hardcover carre 20x20 cm, 30 pages interieures :
 - Deux fichiers PDF distincts :
   1. PDF interieur  : 31 pages de 200x200 mm
@@ -15,8 +14,11 @@ Format Gelato hardcover carre 20x20 cm, 30 pages interieures :
      - Page 30      : ce que cette histoire apporte (benefices)
      - Page 31      : endpaper blanc (non imprimable)
   2. PDF couverture : wraparound 458x246 mm
-"""
 
+Multilingue : les textes fixes d'habillage sont localises via LOCALE selon
+histoire.contenu.langue (repli 'fr'). Le contenu de l'histoire (titre, legendes,
+reassurance) est deja traduit en amont (app Next.js) et n'est pas retraduit ici.
+"""
 import os
 import io
 import json
@@ -30,23 +32,18 @@ from reportlab.lib.colors import HexColor, Color
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from PIL import Image as PILImage, ImageDraw as PILDraw, ImageFilter as PILFilter
-
 app = Flask(__name__)
-
 # ── Polices ──────────────────────────────────────────────────────────────────
 _FONT_DIR = os.path.dirname(os.path.abspath(__file__))
 _SYS_DIR  = "/usr/share/fonts/truetype/dejavu"
-
 def _font_path(filename):
     local = os.path.join(_FONT_DIR, filename)
     if os.path.exists(local):
         return local
     return os.path.join(_SYS_DIR, filename)
-
 pdfmetrics.registerFont(TTFont("DejaVu",         _font_path("DejaVuSans.ttf")))
 pdfmetrics.registerFont(TTFont("DejaVu-Bold",    _font_path("DejaVuSans-Bold.ttf")))
 pdfmetrics.registerFont(TTFont("DejaVu-Oblique", _font_path("DejaVuSans-Oblique.ttf")))
-
 def _register_brand_fonts():
     brand = {
         "Quicksand-Bold": ("Quicksand-Bold.ttf",  "DejaVu-Bold"),
@@ -63,23 +60,19 @@ def _register_brand_fonts():
         else:
             resolved[name] = fallback
     return resolved
-
 BRAND_FONTS = _register_brand_fonts()
 F_TITLE  = BRAND_FONTS["Quicksand-Bold"]
 F_BODY   = BRAND_FONTS["Nunito"]
 F_BODY_B = BRAND_FONTS["Nunito-Bold"]
 F_ITALIC = BRAND_FONTS["Nunito-Italic"]
-
 # ── Config ───────────────────────────────────────────────────────────────────
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
 API_SECRET   = os.environ.get("API_SECRET", "")
-
 HEADERS = {
     "Authorization": f"Bearer {SUPABASE_KEY}",
     "apikey": SUPABASE_KEY,
 }
-
 # ── Dimensions ───────────────────────────────────────────────────────────────
 PAGE_MM       = 200
 PAGE          = PAGE_MM * mm          # zone de contenu sure (composition pensee ici)
@@ -87,11 +80,9 @@ BLEED         = 3 * mm                # fond perdu requis par Gelato (3 mm par c
 PAGE_FULL     = PAGE + 2 * BLEED      # taille physique reelle de la page = 206 mm
 SAFE          = 10 * mm
 TEXT_MARGIN_X = 20 * mm
-
 # Wraparound couverture (API Gelato cover-dimensions, pageCount=32)
 WRAP_W = 458.0 * mm
 WRAP_H = 246.0 * mm
-
 CONTENT_BACK_X_MM  = 20.0
 CONTENT_BACK_W_MM  = 198.0
 CONTENT_BACK_H_MM  = 206.0
@@ -102,13 +93,10 @@ CONTENT_FRONT_X_MM = 240.0
 CONTENT_FRONT_W_MM = 198.0
 CONTENT_FRONT_H_MM = 206.0
 CONTENT_FRONT_Y_MM = 20.0
-
 NB_SCENES = 12
 TARGET_PX = 2362
-
 TEXT_FONT = F_BODY
 TEXT_SIZE = 22
-
 PALETTE = [
     ("#D2774B", "#FFFFFF"),
     ("#FFF7EE", "#38302A"),
@@ -118,7 +106,6 @@ PALETTE = [
     ("#E4ECF2", "#33414E"),
 ]
 PALETTE_DEFAUT = 0
-
 # ── Assets statiques page marketing ──────────────────────────────────────────
 UNIVERS_MARKETING = [
     {
@@ -134,7 +121,6 @@ UNIVERS_MARKETING = [
         "url": "https://nrqvexaulphzjtjkczje.supabase.co/storage/v1/object/public/images/Noah_Couv.png",
     },
 ]
-
 BRAND_SITE = "studiopiklo.com"
 BRAND_NAME = "Piklo"
 C_CREME    = "#FFF7EE"
@@ -143,13 +129,236 @@ C_BRUN     = "#38302A"
 C_GRIS     = "#9A9AA8"
 C_SURTITRE = "#F0C99B"
 
-DEDICACE_DEFAUT = (
-    "Cette histoire a été créee specialement pour toi. "
-    "Que tu la lises mille fois, elle sera toujours la tienne."
-)
-
+# ── Localisation des textes fixes d'habillage ────────────────────────────────
+# Cle = langue (fr/en/es/de/it/pt). histoire.contenu.langue determine la langue,
+# repli 'fr'. Les segments de l'a-propos sont des listes de (texte, gras).
+# Le contenu de l'histoire (titre, legendes, reassurance) est deja localise en
+# amont : seul l'habillage fixe est traduit ici.
+_T = True
+_F = False
+LOCALE = {
+    "fr": {
+        "dedicace_defaut": "Cette histoire a été créee specialement pour toi. Que tu la lises mille fois, elle sera toujours la tienne.",
+        "pourquoi_surtitre": "SUR MESURE",
+        "pourquoi_titre": "Pourquoi c'est parfait pour {prenom} ?",
+        "enfant_vous": "votre enfant",
+        "enfant_tu": "ton enfant",
+        "mktg_surtitre": "DECOUVREZ NOS HISTOIRES",
+        "mktg_titre": "Encore plus d'aventures !",
+        "mktg_cta_surtitre": "OFFRIR UNE HISTOIRE",
+        "mktg_cta_titre": "Et si la prochaine aventure etait la sienne ?",
+        "mktg_cta_sub": "Scannez le code pour creer un livre ou votre enfant devient le heros.",
+        "benefices_surtitre": "LES BIENFAITS DE CETTE HISTOIRE",
+        "benefices_titre": "Ce que cette histoire apporte",
+        "footer_edition": "Édition personnalisée · Imprimé en France · 2026",
+        "footer_ia": "Histoire et illustrations générées par intelligence artificielle.",
+        "footer_ia_court": "Illustrations générées par intelligence artificielle.",
+        "apropos_surtitre": "L'HISTOIRE DE PIKLO",
+        "apropos_titre": "Tout a commencé avec Nael.",
+        "apropos_p1": [("À deux ans, mon fils avait peur du loup le soir. Pour le rassurer, on lui répétait que nos deux chats, ", _F), ("Moon", _T), (" et ", _F), ("Naya", _T), (", veillaient sur lui.", _F)],
+        "apropos_quote": "Une nuit, je me suis dit : et si je lui offrais une histoire où ce sont vraiment eux, ses gardiens à lui, qui le protègent ?",
+        "apropos_p2": [("Créatif passionné de nouvelles technologies, j'ai voulu donner à chaque enfant ce que je cherchais pour le mien : un livre où il est le héros, entouré de ce qui le rassure, dans une histoire qui lui ressemble vraiment.", _F)],
+        "apropos_p3": [("Piklo", _T), (" est né de cette idée simple. Que chaque enfant puisse se reconnaître, page après page, et grandir un peu plus à chaque lecture.", _F)],
+        "apropos_role": "Fondateur de Piklo",
+        "souvenir_surtitre": "RIEN QU'À NOUS",
+        "souvenir_titre": "Le souvenir de cette lecture",
+        "souvenir_date": "Première lecture le",
+        "souvenir_age": "{prenom} avait",
+        "souvenir_ans": "ans",
+        "souvenir_lupar": "Lu par",
+        "souvenir_passage": "Son passage préféré",
+        "souvenir_mot": "Un petit mot à garder toute la vie",
+        "cover_surtitre": "UNE HISTOIRE PERSONNALISEE",
+        "cover_back_surtitre": "L'HISTOIRE",
+        "cover_accroche_defaut": "Une histoire rien qu'à lui",
+        "cover_mention": "Une histoire créée spécialement pour ",
+    },
+    "en": {
+        "dedicace_defaut": "This story was created especially for you. Read it a thousand times, it will always be yours.",
+        "pourquoi_surtitre": "TAILOR-MADE",
+        "pourquoi_titre": "Why it's perfect for {prenom}?",
+        "enfant_vous": "your child",
+        "enfant_tu": "your child",
+        "mktg_surtitre": "DISCOVER OUR STORIES",
+        "mktg_titre": "Even more adventures!",
+        "mktg_cta_surtitre": "GIVE A STORY",
+        "mktg_cta_titre": "What if the next adventure were theirs?",
+        "mktg_cta_sub": "Scan the code to create a book where your child becomes the hero.",
+        "benefices_surtitre": "THE BENEFITS OF THIS STORY",
+        "benefices_titre": "What this story brings",
+        "footer_edition": "Personalised edition · Printed in France · 2026",
+        "footer_ia": "Story and illustrations generated by artificial intelligence.",
+        "footer_ia_court": "Illustrations generated by artificial intelligence.",
+        "apropos_surtitre": "THE PIKLO STORY",
+        "apropos_titre": "It all started with Nael.",
+        "apropos_p1": [("At two years old, my son was afraid of the wolf at night. To reassure him, we kept telling him that our two cats, ", _F), ("Moon", _T), (" and ", _F), ("Naya", _T), (", were watching over him.", _F)],
+        "apropos_quote": "One night I thought: what if I gave him a story where they are truly the ones, his very own guardians, who protect him?",
+        "apropos_p2": [("A creative mind passionate about new technologies, I wanted to give every child what I was looking for for my own: a book where he is the hero, surrounded by what reassures him, in a story that truly looks like him.", _F)],
+        "apropos_p3": [("Piklo", _T), (" was born from this simple idea. That every child can recognise themselves, page after page, and grow a little more with each reading.", _F)],
+        "apropos_role": "Founder of Piklo",
+        "souvenir_surtitre": "JUST OURS",
+        "souvenir_titre": "The memory of this reading",
+        "souvenir_date": "First read on",
+        "souvenir_age": "{prenom} was",
+        "souvenir_ans": "years old",
+        "souvenir_lupar": "Read by",
+        "souvenir_passage": "Their favourite part",
+        "souvenir_mot": "A little note to keep for life",
+        "cover_surtitre": "A PERSONALISED STORY",
+        "cover_back_surtitre": "THE STORY",
+        "cover_accroche_defaut": "A story all his own",
+        "cover_mention": "A story created especially for ",
+    },
+    "es": {
+        "dedicace_defaut": "Esta historia fue creada especialmente para ti. Aunque la leas mil veces, siempre será tuya.",
+        "pourquoi_surtitre": "A MEDIDA",
+        "pourquoi_titre": "¿Por qué es perfecto para {prenom}?",
+        "enfant_vous": "tu pequeño",
+        "enfant_tu": "tu pequeño",
+        "mktg_surtitre": "DESCUBRE NUESTRAS HISTORIAS",
+        "mktg_titre": "¡Aún más aventuras!",
+        "mktg_cta_surtitre": "REGALA UNA HISTORIA",
+        "mktg_cta_titre": "¿Y si la próxima aventura fuera la suya?",
+        "mktg_cta_sub": "Escanea el código para crear un libro donde tu pequeño es el héroe.",
+        "benefices_surtitre": "LOS BENEFICIOS DE ESTA HISTORIA",
+        "benefices_titre": "Lo que aporta esta historia",
+        "footer_edition": "Edición personalizada · Impreso en Francia · 2026",
+        "footer_ia": "Historia e ilustraciones generadas por inteligencia artificial.",
+        "footer_ia_court": "Ilustraciones generadas por inteligencia artificial.",
+        "apropos_surtitre": "LA HISTORIA DE PIKLO",
+        "apropos_titre": "Todo empezó con Nael.",
+        "apropos_p1": [("A los dos años, mi hijo tenía miedo del lobo por la noche. Para tranquilizarlo, le repetíamos que nuestros dos gatos, ", _F), ("Moon", _T), (" y ", _F), ("Naya", _T), (", velaban por él.", _F)],
+        "apropos_quote": "Una noche pensé: ¿y si le regalara una historia donde ellos son de verdad sus propios guardianes, los que lo protegen?",
+        "apropos_p2": [("Creativo apasionado por las nuevas tecnologías, quise dar a cada niño lo que buscaba para el mío: un libro donde es el héroe, rodeado de lo que lo tranquiliza, en una historia que de verdad se le parece.", _F)],
+        "apropos_p3": [("Piklo", _T), (" nació de esta idea sencilla. Que cada niño pueda reconocerse, página tras página, y crecer un poco más con cada lectura.", _F)],
+        "apropos_role": "Fundador de Piklo",
+        "souvenir_surtitre": "SOLO NUESTRO",
+        "souvenir_titre": "El recuerdo de esta lectura",
+        "souvenir_date": "Primera lectura el",
+        "souvenir_age": "{prenom} tenía",
+        "souvenir_ans": "años",
+        "souvenir_lupar": "Leído por",
+        "souvenir_passage": "Su parte favorita",
+        "souvenir_mot": "Unas palabras para guardar toda la vida",
+        "cover_surtitre": "UNA HISTORIA PERSONALIZADA",
+        "cover_back_surtitre": "LA HISTORIA",
+        "cover_accroche_defaut": "Una historia solo suya",
+        "cover_mention": "Una historia creada especialmente para ",
+    },
+    "de": {
+        "dedicace_defaut": "Diese Geschichte wurde eigens für dich gemacht. Lies sie tausendmal, sie wird immer deine sein.",
+        "pourquoi_surtitre": "MASSGESCHNEIDERT",
+        "pourquoi_titre": "Warum ist es perfekt für {prenom}?",
+        "enfant_vous": "Ihr Kind",
+        "enfant_tu": "dein Kind",
+        "mktg_surtitre": "ENTDECKEN SIE UNSERE GESCHICHTEN",
+        "mktg_titre": "Noch mehr Abenteuer!",
+        "mktg_cta_surtitre": "EINE GESCHICHTE SCHENKEN",
+        "mktg_cta_titre": "Und wenn das nächste Abenteuer seins wäre?",
+        "mktg_cta_sub": "Scannen Sie den Code, um ein Buch zu gestalten, in dem Ihr Kind zum Helden wird.",
+        "benefices_surtitre": "DIE VORZÜGE DIESER GESCHICHTE",
+        "benefices_titre": "Was diese Geschichte schenkt",
+        "footer_edition": "Personalisierte Ausgabe · Gedruckt in Frankreich · 2026",
+        "footer_ia": "Geschichte und Illustrationen wurden mit künstlicher Intelligenz erstellt.",
+        "footer_ia_court": "Illustrationen mit künstlicher Intelligenz erstellt.",
+        "apropos_surtitre": "DIE GESCHICHTE VON PIKLO",
+        "apropos_titre": "Alles begann mit Nael.",
+        "apropos_p1": [("Mit zwei Jahren hatte mein Sohn abends Angst vor dem Wolf. Um ihn zu beruhigen, sagten wir ihm immer wieder, dass unsere beiden Katzen, ", _F), ("Moon", _T), (" und ", _F), ("Naya", _T), (", über ihn wachten.", _F)],
+        "apropos_quote": "Eines Nachts dachte ich: Was, wenn ich ihm eine Geschichte schenke, in der wirklich sie, seine ganz eigenen Beschützer, auf ihn aufpassen?",
+        "apropos_p2": [("Als kreativer Kopf mit Leidenschaft für neue Technologien wollte ich jedem Kind das geben, was ich für meines suchte: ein Buch, in dem es der Held ist, umgeben von dem, was es beruhigt, in einer Geschichte, die ihm wirklich ähnelt.", _F)],
+        "apropos_p3": [("Piklo", _T), (" entstand aus dieser einfachen Idee. Dass sich jedes Kind wiedererkennen kann, Seite für Seite, und mit jedem Lesen ein wenig mehr wächst.", _F)],
+        "apropos_role": "Gründer von Piklo",
+        "souvenir_surtitre": "GANZ FÜR UNS",
+        "souvenir_titre": "Die Erinnerung an dieses Vorlesen",
+        "souvenir_date": "Erstes Vorlesen am",
+        "souvenir_age": "{prenom} war",
+        "souvenir_ans": "Jahre",
+        "souvenir_lupar": "Vorgelesen von",
+        "souvenir_passage": "Seine Lieblingsstelle",
+        "souvenir_mot": "Ein paar Zeilen fürs ganze Leben",
+        "cover_surtitre": "EINE PERSÖNLICHE GESCHICHTE",
+        "cover_back_surtitre": "DIE GESCHICHTE",
+        "cover_accroche_defaut": "Eine Geschichte ganz für ihn",
+        "cover_mention": "Eine Geschichte, eigens gemacht für ",
+    },
+    "it": {
+        "dedicace_defaut": "Questa storia è stata creata apposta per te. Leggila mille volte, sarà sempre la tua.",
+        "pourquoi_surtitre": "SU MISURA",
+        "pourquoi_titre": "Perché è perfetto per {prenom}?",
+        "enfant_vous": "il tuo bambino",
+        "enfant_tu": "il tuo bambino",
+        "mktg_surtitre": "SCOPRI LE NOSTRE STORIE",
+        "mktg_titre": "Ancora più avventure!",
+        "mktg_cta_surtitre": "REGALA UNA STORIA",
+        "mktg_cta_titre": "E se la prossima avventura fosse la sua?",
+        "mktg_cta_sub": "Scansiona il codice per creare un libro in cui il tuo bambino diventa l'eroe.",
+        "benefices_surtitre": "I BENEFICI DI QUESTA STORIA",
+        "benefices_titre": "Ciò che questa storia offre",
+        "footer_edition": "Edizione personalizzata · Stampato in Francia · 2026",
+        "footer_ia": "Storia e illustrazioni generate dall'intelligenza artificiale.",
+        "footer_ia_court": "Illustrazioni generate dall'intelligenza artificiale.",
+        "apropos_surtitre": "LA STORIA DI PIKLO",
+        "apropos_titre": "Tutto è cominciato con Nael.",
+        "apropos_p1": [("A due anni, mio figlio aveva paura del lupo la sera. Per rassicurarlo, gli ripetevamo che i nostri due gatti, ", _F), ("Moon", _T), (" e ", _F), ("Naya", _T), (", vegliavano su di lui.", _F)],
+        "apropos_quote": "Una notte mi sono detto: e se gli regalassi una storia in cui sono davvero loro, i suoi guardiani, a proteggerlo?",
+        "apropos_p2": [("Creativo appassionato di nuove tecnologie, ho voluto dare a ogni bambino ciò che cercavo per il mio: un libro in cui è l'eroe, circondato da ciò che lo rassicura, in una storia che gli somiglia davvero.", _F)],
+        "apropos_p3": [("Piklo", _T), (" è nato da questa idea semplice. Che ogni bambino possa riconoscersi, pagina dopo pagina, e crescere un po' di più a ogni lettura.", _F)],
+        "apropos_role": "Fondatore di Piklo",
+        "souvenir_surtitre": "SOLO NOSTRO",
+        "souvenir_titre": "Il ricordo di questa lettura",
+        "souvenir_date": "Prima lettura il",
+        "souvenir_age": "{prenom} aveva",
+        "souvenir_ans": "anni",
+        "souvenir_lupar": "Letto da",
+        "souvenir_passage": "Il suo passaggio preferito",
+        "souvenir_mot": "Due parole da custodire per sempre",
+        "cover_surtitre": "UNA STORIA PERSONALIZZATA",
+        "cover_back_surtitre": "LA STORIA",
+        "cover_accroche_defaut": "Una storia tutta sua",
+        "cover_mention": "Una storia creata apposta per ",
+    },
+    "pt": {
+        "dedicace_defaut": "Esta história foi criada especialmente para ti. Lê-la mil vezes, será sempre tua.",
+        "pourquoi_surtitre": "À MEDIDA",
+        "pourquoi_titre": "Porque é perfeito para {prenom}?",
+        "enfant_vous": "o teu filho",
+        "enfant_tu": "o teu filho",
+        "mktg_surtitre": "DESCUBRA AS NOSSAS HISTÓRIAS",
+        "mktg_titre": "Ainda mais aventuras!",
+        "mktg_cta_surtitre": "OFEREÇA UMA HISTÓRIA",
+        "mktg_cta_titre": "E se a próxima aventura fosse a dele?",
+        "mktg_cta_sub": "Digitalize o código para criar um livro onde o seu filho é o herói.",
+        "benefices_surtitre": "OS BENEFÍCIOS DESTA HISTÓRIA",
+        "benefices_titre": "O que esta história traz",
+        "footer_edition": "Edição personalizada · Impresso em França · 2026",
+        "footer_ia": "História e ilustrações geradas por inteligência artificial.",
+        "footer_ia_court": "Ilustrações geradas por inteligência artificial.",
+        "apropos_surtitre": "A HISTÓRIA DA PIKLO",
+        "apropos_titre": "Tudo começou com o Nael.",
+        "apropos_p1": [("Aos dois anos, o meu filho tinha medo do lobo à noite. Para o tranquilizar, repetíamos-lhe que os nossos dois gatos, ", _F), ("Moon", _T), (" e ", _F), ("Naya", _T), (", velavam por ele.", _F)],
+        "apropos_quote": "Uma noite pensei: e se lhe oferecesse uma história em que são mesmo eles, os seus próprios guardiões, que o protegem?",
+        "apropos_p2": [("Criativo apaixonado por novas tecnologias, quis dar a cada criança o que procurava para o meu: um livro onde ele é o herói, rodeado do que o tranquiliza, numa história que se parece mesmo com ele.", _F)],
+        "apropos_p3": [("Piklo", _T), (" nasceu desta ideia simples. Que cada criança se possa reconhecer, página após página, e crescer um pouco mais a cada leitura.", _F)],
+        "apropos_role": "Fundador da Piklo",
+        "souvenir_surtitre": "SÓ NOSSO",
+        "souvenir_titre": "A recordação desta leitura",
+        "souvenir_date": "Primeira leitura a",
+        "souvenir_age": "{prenom} tinha",
+        "souvenir_ans": "anos",
+        "souvenir_lupar": "Lido por",
+        "souvenir_passage": "A sua parte preferida",
+        "souvenir_mot": "Umas palavras para guardar a vida toda",
+        "cover_surtitre": "UMA HISTÓRIA PERSONALIZADA",
+        "cover_back_surtitre": "A HISTÓRIA",
+        "cover_accroche_defaut": "Uma história só dele",
+        "cover_mention": "Uma história criada especialmente para ",
+    },
+}
+def _loc(langue):
+    """Renvoie le dictionnaire de libelles pour la langue (repli fr)."""
+    code = (langue or "fr").lower()
+    return LOCALE.get(code, LOCALE["fr"])
 # ── Supabase ─────────────────────────────────────────────────────────────────
-
 def fetch_histoire(histoire_id):
     r = requests.get(
         f"{SUPABASE_URL}/rest/v1/histoires",
@@ -164,8 +373,6 @@ def fetch_histoire(histoire_id):
     if not data:
         raise ValueError(f"Histoire {histoire_id} introuvable")
     return data[0]
-
-
 def fetch_pages(histoire_id):
     r = requests.get(
         f"{SUPABASE_URL}/rest/v1/pages",
@@ -178,8 +385,6 @@ def fetch_pages(histoire_id):
     )
     r.raise_for_status()
     return r.json()
-
-
 def upload_pdf(pdf_bytes, filename):
     r = requests.post(
         f"{SUPABASE_URL}/storage/v1/object/pdfs/{filename}",
@@ -188,8 +393,6 @@ def upload_pdf(pdf_bytes, filename):
     )
     r.raise_for_status()
     return f"{SUPABASE_URL}/storage/v1/object/public/pdfs/{filename}"
-
-
 def save_pdf_cache(histoire_id, contenu, pdf_url, cover_url, palette_id):
     new_contenu = dict(contenu or {})
     new_contenu["pdf_url"]        = pdf_url
@@ -202,9 +405,7 @@ def save_pdf_cache(histoire_id, contenu, pdf_url, cover_url, palette_id):
         data=json.dumps({"contenu": new_contenu}),
     )
     r.raise_for_status()
-
 # ── Helpers ───────────────────────────────────────────────────────────────────
-
 def _prenom_affiche(valeur):
     if not valeur:
         return None
@@ -221,8 +422,6 @@ def _prenom_affiche(valeur):
         if ch in (" ", "-"):
             debut_mot = True
     return "".join(out)
-
-
 def wrap_text(c, text, font, size, max_width):
     words = text.split()
     lines, current = [], ""
@@ -237,8 +436,6 @@ def wrap_text(c, text, font, size, max_width):
     if current:
         lines.append(current)
     return lines
-
-
 def draw_tracked(c, text, font, size, color, center_x, y, tracking):
     c.setFillColor(HexColor(color))
     c.setFont(font, size)
@@ -248,8 +445,6 @@ def draw_tracked(c, text, font, size, color, center_x, y, tracking):
     for ch, w in zip(text, widths):
         c.drawString(x, y, ch)
         x += w + tracking
-
-
 def draw_piklo_mark(c, x, y, box=11*mm, gap=3.2*mm,
                     label_color=C_CREME, label_size=23, with_label=True):
     c.setFillColor(HexColor(C_ORANGE))
@@ -260,8 +455,6 @@ def draw_piklo_mark(c, x, y, box=11*mm, gap=3.2*mm,
         c.setFillColor(HexColor(label_color))
         c.setFont(F_TITLE, label_size)
         c.drawString(x + box + gap, y + (box - label_size * 0.72) / 2, BRAND_NAME)
-
-
 def draw_check(c, cx, cy, r, color=C_ORANGE):
     """Pastille ronde avec une coche blanche, centree sur (cx, cy)."""
     c.setFillColor(HexColor(color))
@@ -275,8 +468,6 @@ def draw_check(c, cx, cy, r, color=C_ORANGE):
     p.lineTo(cx - r * 0.10, cy - r * 0.34)
     p.lineTo(cx + r * 0.46, cy + r * 0.34)
     c.drawPath(p, stroke=1, fill=0)
-
-
 def _prepare_image(content, path):
     img = PILImage.open(io.BytesIO(content)).convert("RGB")
     w, h = img.size
@@ -288,41 +479,30 @@ def _prepare_image(content, path):
     if img.size[0] < TARGET_PX:
         img = img.resize((TARGET_PX, TARGET_PX), PILImage.LANCZOS)
     img.save(path, format="JPEG", quality=95, dpi=(300, 300))
-
-
 def _download_image(url, path):
     print(f"Downloading: {url}", flush=True)
     r = requests.get(url, timeout=30)
     r.raise_for_status()
     _prepare_image(r.content, path)
-
-
 def _draw_placeholder(c, x, y, w, h, color=C_ORANGE):
     c.setFillColor(HexColor(color))
     c.rect(x, y, w, h, fill=1, stroke=0)
-
-
 def _start_interior(c):
     """A appeler en debut de chaque page interieure : recentre la composition
     (pensee en 200 mm) dans la page physique de 206 mm en la decalant du bleed.
     showPage() reinitialise la matrice, donc le translate ne fuit pas."""
     c.translate(BLEED, BLEED)
-
-
 def _bg(c, color):
     """Fond pleine page qui deborde dans le fond perdu (couvre tout le 206 mm).
     A appeler apres _start_interior."""
     c.setFillColor(HexColor(color))
     c.rect(-BLEED, -BLEED, PAGE + 2 * BLEED, PAGE + 2 * BLEED, fill=1, stroke=0)
-
-
 def draw_titre_editorial(c, surtitre, titre, y_surtitre, titre_size=24,
                          titre_color=C_BRUN):
     """En-tete commun aux pages editoriales : surtitre dore encadre de deux
     petits traits, titre Quicksand centre, petit trait orange dessous.
     Retourne le y de la base du titre (sous le trait orange)."""
     cx = PAGE / 2
-
     # Surtitre en interlettrage dore
     c.setFont(F_BODY_B, 9)
     tracking = 3.0
@@ -343,7 +523,6 @@ def draw_titre_editorial(c, surtitre, titre, y_surtitre, titre_size=24,
     for ch, w in zip(surtitre, widths):
         c.drawString(x, y_surtitre, ch)
         x += w + tracking
-
     # Titre
     max_w = PAGE - 2 * (SAFE + 8*mm)
     t_lines = wrap_text(c, titre, F_TITLE, titre_size, max_w)
@@ -357,31 +536,23 @@ def draw_titre_editorial(c, surtitre, titre, y_surtitre, titre_size=24,
         lw = c.stringWidth(line, F_TITLE, titre_size)
         c.drawString(cx - lw / 2, ty, line)
         ty -= titre_size * 1.2
-
     # Trait orange court
     bar_w = 12 * mm
     c.setFillColor(HexColor(C_ORANGE))
     c.roundRect(cx - bar_w / 2, ty - 1*mm, bar_w, 1.2*mm, 0.6*mm, fill=1, stroke=0)
-
     return ty - 6*mm
-
 # ── Pages interieures ─────────────────────────────────────────────────────────
-
 def draw_endpaper(c):
     _start_interior(c)
     _bg(c, C_CREME)
     c.showPage()
-
-
 def draw_faux_titre(c, titre):
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-
     bar_w = 14 * mm
     c.setFillColor(HexColor(C_ORANGE))
     c.roundRect(cx - bar_w / 2, PAGE - 52*mm, bar_w, 1.2*mm, 0.6*mm, fill=1, stroke=0)
-
     box = 9 * mm
     label_size = 18
     label_w = c.stringWidth(BRAND_NAME, F_TITLE, label_size)
@@ -389,7 +560,6 @@ def draw_faux_titre(c, titre):
     group_w = box + gap + label_w
     draw_piklo_mark(c, cx - group_w / 2, PAGE - 46*mm,
                     box=box, gap=gap, label_color=C_ORANGE, label_size=label_size)
-
     title_size = 28
     max_w = PAGE - 2 * (SAFE + 10*mm)
     tlines = wrap_text(c, titre, F_TITLE, title_size, max_w)
@@ -404,7 +574,6 @@ def draw_faux_titre(c, titre):
         lw = c.stringWidth(line, F_TITLE, title_size)
         c.drawString(cx - lw / 2, ty, line)
         ty -= line_h
-
     c.setFillColor(HexColor(C_ORANGE))
     c.roundRect(cx - bar_w / 2, SAFE + 18*mm, bar_w, 1.2*mm, 0.6*mm, fill=1, stroke=0)
     c.setFillColor(HexColor(C_GRIS))
@@ -412,19 +581,15 @@ def draw_faux_titre(c, titre):
     site_w = c.stringWidth(BRAND_SITE, F_BODY, 9)
     c.drawString(cx - site_w / 2, SAFE + 12*mm, BRAND_SITE)
     c.showPage()
-
-
-def draw_dedicace(c, dedicace_texte, prenom=None):
+def draw_dedicace(c, dedicace_texte, prenom=None, L=None):
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-
-    texte = dedicace_texte.strip() if dedicace_texte else DEDICACE_DEFAUT
-
+    texte = dedicace_texte.strip() if dedicace_texte else L["dedicace_defaut"]
     c.setFillColor(HexColor(C_ORANGE))
     c.setFont(F_TITLE, 48)
-    c.drawString(SAFE + 4*mm, PAGE - 50*mm, "\u201c")
-
+    c.drawString(SAFE + 4*mm, PAGE - 50*mm, "“")
     c.setFillColor(HexColor(C_BRUN))
     c.setFont(F_ITALIC, 15)
     available_w = PAGE - 2 * (SAFE + 10*mm)
@@ -436,19 +601,15 @@ def draw_dedicace(c, dedicace_texte, prenom=None):
         lw = c.stringWidth(line, F_ITALIC, 15)
         c.drawString(cx - lw / 2, y, line)
         y -= line_h
-
     if prenom:
         c.setFillColor(HexColor(C_ORANGE))
         c.setFont(F_BODY_B, 12)
         pw = c.stringWidth(f"-- {prenom}", F_BODY_B, 12)
         c.drawString(cx - pw / 2, y - 8*mm, f"-- {prenom}")
-
     c.setFillColor(HexColor(C_ORANGE))
     c.setFont(F_TITLE, 48)
-    c.drawString(PAGE - SAFE - 20*mm, SAFE + 28*mm, "\u201d")
+    c.drawString(PAGE - SAFE - 20*mm, SAFE + 28*mm, "”")
     c.showPage()
-
-
 def draw_text_page(c, legende, bg_hex, fg_hex):
     _start_interior(c)
     _bg(c, bg_hex)
@@ -469,8 +630,6 @@ def draw_text_page(c, legende, bg_hex, fg_hex):
         x = (PAGE - text_w) / 2
         c.drawString(x, y, line)
     c.showPage()
-
-
 def draw_image_page(c, img_path):
     _start_interior(c)
     _bg(c, "#F5F5F5")
@@ -479,27 +638,23 @@ def draw_image_page(c, img_path):
                 width=PAGE + 2 * BLEED, height=PAGE + 2 * BLEED,
                 preserveAspectRatio=False)
     c.showPage()
-
-
-def draw_pourquoi_sur_mesure(c, reassurance, prenom):
+def draw_pourquoi_sur_mesure(c, reassurance, prenom, L=None):
     """Page 28 : 'Sur mesure / Pourquoi c'est parfait pour [prenom] ?'
     Liste les raisons de reassurance.pourquoi, chacune avec une coche."""
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-
     # En-tete commun
-    prenom_txt = prenom or "votre enfant"
-    titre_q = f"Pourquoi c'est parfait pour {prenom_txt} ?"
-    ty = draw_titre_editorial(c, "SUR MESURE", titre_q, PAGE - 32*mm,
+    prenom_txt = prenom or L["enfant_vous"]
+    titre_q = L["pourquoi_titre"].format(prenom=prenom_txt)
+    ty = draw_titre_editorial(c, L["pourquoi_surtitre"], titre_q, PAGE - 32*mm,
                               titre_size=22)
-
     # Liste des raisons
     raisons = (reassurance or {}).get("pourquoi") or []
     if not isinstance(raisons, list):
         raisons = []
     raisons = [str(x).strip() for x in raisons if str(x).strip()]
-
     if raisons:
         # Marges du bloc liste
         list_left  = SAFE + 14*mm
@@ -510,7 +665,6 @@ def draw_pourquoi_sur_mesure(c, reassurance, prenom):
         line_h     = 13 * 1.5
         item_gap   = 7*mm
         body_size  = 13
-
         # Hauteur totale pour centrer verticalement le bloc dans l'espace dispo
         total_h = 0
         wrapped = []
@@ -519,12 +673,10 @@ def draw_pourquoi_sur_mesure(c, reassurance, prenom):
             wrapped.append(wl)
             total_h += len(wl) * line_h + item_gap
         total_h -= item_gap
-
         zone_top = ty - 8*mm
         zone_bot = SAFE + 18*mm
         zone_h = zone_top - zone_bot
         y = zone_top - max(0, (zone_h - total_h) / 2)
-
         for wl in wrapped:
             block_h = len(wl) * line_h
             # Coche alignee sur la premiere ligne
@@ -538,22 +690,16 @@ def draw_pourquoi_sur_mesure(c, reassurance, prenom):
                 c.drawString(text_x, ly, wline)
                 ly -= line_h
             y -= block_h + item_gap
-
     c.showPage()
-
-
 def _make_book_cover(img_content, out_w=300, out_h=380):
     SPINE_COLOR = (210, 119, 75)
     SPINE_W = int(out_w * 0.06)
     pad = 16
-
     src = PILImage.open(io.BytesIO(img_content)).convert("RGBA")
     canvas_img = PILImage.new("RGBA", (out_w + pad, out_h + pad), (0, 0, 0, 0))
-
     shadow = PILImage.new("RGBA", (out_w - SPINE_W + 4, out_h - 8), (0, 0, 0, 70))
     shadow = shadow.filter(PILFilter.GaussianBlur(6))
     canvas_img.paste(shadow, (SPINE_W + 6, 10), shadow)
-
     spine = PILImage.new("RGBA", (SPINE_W, out_h - 8), (*SPINE_COLOR, 255))
     draw_spine = PILDraw.Draw(spine)
     for x in range(SPINE_W):
@@ -561,11 +707,9 @@ def _make_book_cover(img_content, out_w=300, out_h=380):
         col = tuple(max(0, int(ch * (0.7 + 0.3 * factor))) for ch in SPINE_COLOR)
         draw_spine.line([(x, 0), (x, out_h - 8)], fill=(*col, 255))
     canvas_img.paste(spine, (0, 4), spine)
-
     page_w = out_w - SPINE_W
     page_h = out_h - 8
     page_img = src.resize((page_w, page_h), PILImage.LANCZOS)
-
     vignette = PILImage.new("RGBA", (page_w, page_h), (0, 0, 0, 0))
     vdraw = PILDraw.Draw(vignette)
     for i in range(10):
@@ -574,7 +718,6 @@ def _make_book_cover(img_content, out_w=300, out_h=380):
                         outline=(0, 0, 0, alpha))
     page_combined = PILImage.alpha_composite(page_img, vignette)
     canvas_img.paste(page_combined, (SPINE_W, 4), page_combined)
-
     reflet_h = int(page_h * 0.12)
     reflet = PILImage.new("RGBA", (page_w, reflet_h), (0, 0, 0, 0))
     rdraw = PILDraw.Draw(reflet)
@@ -582,10 +725,7 @@ def _make_book_cover(img_content, out_w=300, out_h=380):
         alpha = int(20 * (1 - y / reflet_h))
         rdraw.line([(0, y), (page_w, y)], fill=(255, 255, 255, alpha))
     canvas_img.paste(reflet, (SPINE_W, 4), reflet)
-
     return canvas_img
-
-
 def _vignette_arrondie(img_content, target_px=600, radius_ratio=0.07,
                        shadow_blur=18, shadow_alpha=90, shadow_offset=10):
     """Prend une couverture finie et renvoie une image RGBA avec coins
@@ -596,19 +736,15 @@ def _vignette_arrondie(img_content, target_px=600, radius_ratio=0.07,
     new_w = target_px
     new_h = int(round(h * (target_px / w)))
     src = src.resize((new_w, new_h), PILImage.LANCZOS).convert("RGBA")
-
     radius = int(min(new_w, new_h) * radius_ratio)
-
     # Masque arrondi
     mask = PILImage.new("L", (new_w, new_h), 0)
     mdraw = PILDraw.Draw(mask)
     mdraw.rounded_rectangle([0, 0, new_w - 1, new_h - 1], radius=radius, fill=255)
     src.putalpha(mask)
-
     # Canvas avec marge pour l'ombre
     pad = shadow_blur * 2 + shadow_offset
     canvas_img = PILImage.new("RGBA", (new_w + pad * 2, new_h + pad * 2), (0, 0, 0, 0))
-
     # Ombre : silhouette arrondie floutee
     shadow = PILImage.new("RGBA", canvas_img.size, (0, 0, 0, 0))
     sdraw = PILDraw.Draw(shadow)
@@ -620,32 +756,27 @@ def _vignette_arrondie(img_content, target_px=600, radius_ratio=0.07,
     )
     shadow = shadow.filter(PILFilter.GaussianBlur(shadow_blur))
     canvas_img = PILImage.alpha_composite(canvas_img, shadow)
-
     # Image par-dessus
     canvas_img.alpha_composite(src, (pad, pad))
     return canvas_img, pad, new_w, new_h
-
-
-def draw_marketing(c, tmp_dir):
+def draw_marketing(c, tmp_dir, L=None):
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_BRUN)
-
     # ── En-tete ────────────────────────────────────────────────────────────
-    draw_tracked(c, "DECOUVREZ NOS HISTOIRES", F_BODY_B, 8, C_SURTITRE,
+    draw_tracked(c, L["mktg_surtitre"], F_BODY_B, 8, C_SURTITRE,
                  cx, PAGE - 28*mm, 2.5)
     c.setFillColor(HexColor(C_CREME))
     c.setFont(F_TITLE, 22)
-    titre_w = c.stringWidth("Encore plus d'aventures !", F_TITLE, 22)
-    c.drawString(cx - titre_w / 2, PAGE - 42*mm, "Encore plus d'aventures !")
-
+    titre_w = c.stringWidth(L["mktg_titre"], F_TITLE, 22)
+    c.drawString(cx - titre_w / 2, PAGE - 42*mm, L["mktg_titre"])
     # ── Trois vignettes arrondies avec ombre ──────────────────────────────────
     vignette_w = 52 * mm
     gap = 5 * mm
     total_w = 3 * vignette_w + 2 * gap
     start_x = cx - total_w / 2
     y_top = PAGE - 58*mm   # haut des vignettes
-
     for i, univers in enumerate(UNIVERS_MARKETING):
         x = start_x + i * (vignette_w + gap)
         if univers["url"]:
@@ -674,17 +805,14 @@ def draw_marketing(c, tmp_dir):
         else:
             draw_h = vignette_w
             _draw_placeholder(c, x, y_top - draw_h, vignette_w, draw_h)
-
     # ── Encart CTA en bas ─────────────────────────────────────────────────────
     card_x = SAFE + 2*mm
     card_w = PAGE - 2 * (SAFE + 2*mm)
     card_h = 56*mm
     card_y = SAFE + 8*mm
     card_r = 6*mm
-
     c.setFillColor(HexColor(C_CREME))
     c.roundRect(card_x, card_y, card_w, card_h, card_r, fill=1, stroke=0)
-
     # QR a droite, dans un petit cadre
     qr = qrcode.make(f"https://{BRAND_SITE}")
     qr_path = os.path.join(tmp_dir, "qr.png")
@@ -700,19 +828,17 @@ def draw_marketing(c, tmp_dir):
     c.roundRect(qr_box_x, qr_box_y, qr_box, qr_box, 3*mm, fill=1, stroke=1)
     c.drawImage(qr_path, qr_box_x + qr_pad, qr_box_y + qr_pad,
                 width=qr_size, height=qr_size)
-
     # Texte a gauche
     txt_x = card_x + 12*mm
     # Surtitre aligne a gauche (tracking manuel depuis txt_x)
     c.setFillColor(HexColor(C_ORANGE))
     c.setFont(F_BODY_B, 8)
     _sx = txt_x
-    for ch in "OFFRIR UNE HISTOIRE":
+    for ch in L["mktg_cta_surtitre"]:
         c.drawString(_sx, card_y + card_h - 16*mm, ch)
         _sx += c.stringWidth(ch, F_BODY_B, 8) + 1.6
-
     c.setFillColor(HexColor(C_BRUN))
-    titre_cta = "Et si la prochaine aventure etait la sienne ?"
+    titre_cta = L["mktg_cta_titre"]
     cta_size = 16
     max_cta_w = (qr_box_x - 6*mm) - txt_x
     cta_lines = wrap_text(c, titre_cta, F_TITLE, cta_size, max_cta_w)
@@ -724,40 +850,33 @@ def draw_marketing(c, tmp_dir):
     for line in cta_lines:
         c.drawString(txt_x, cy, line)
         cy -= cta_size * 1.2
-
     c.setFillColor(HexColor("#7C7064"))
     c.setFont(F_BODY, 10)
-    sub = "Scannez le code pour creer un livre ou votre enfant devient le heros."
+    sub = L["mktg_cta_sub"]
     sub_lines = wrap_text(c, sub, F_BODY, 10, max_cta_w)
     cy -= 2*mm
     for line in sub_lines:
         c.drawString(txt_x, cy, line)
         cy -= 10 * 1.4
-
     c.setFillColor(HexColor(C_ORANGE))
     c.setFont(F_BODY_B, 10)
     c.drawString(qr_box_x + (qr_box - c.stringWidth(BRAND_SITE, F_BODY_B, 10)) / 2,
                  qr_box_y - 6*mm, BRAND_SITE)
-
     c.showPage()
-
-
-def draw_benefices(c, reassurance, prenom):
+def draw_benefices(c, reassurance, prenom, L=None):
     """Page 30 : 'Ce que cette histoire apporte' - 3 benefices (titre + texte)."""
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-
     # En-tete commun
-    ty = draw_titre_editorial(c, "LES BIENFAITS DE CETTE HISTOIRE",
-                              "Ce que cette histoire apporte", PAGE - 32*mm,
+    ty = draw_titre_editorial(c, L["benefices_surtitre"],
+                              L["benefices_titre"], PAGE - 32*mm,
                               titre_size=22)
-
     # Liste des benefices
     benefices = (reassurance or {}).get("benefices") or []
     if not isinstance(benefices, list):
         benefices = []
-
     bloc_left  = SAFE + 12*mm
     bloc_right = PAGE - SAFE - 12*mm
     text_w     = bloc_right - bloc_left
@@ -765,7 +884,6 @@ def draw_benefices(c, reassurance, prenom):
     body_size  = 12
     body_lh    = body_size * 1.5
     item_gap   = 9*mm
-
     # Mesure pour centrage vertical
     wrapped = []
     total_h = 0
@@ -776,12 +894,10 @@ def draw_benefices(c, reassurance, prenom):
         wrapped.append((b_titre, tl))
         total_h += titre_size * 1.3 + len(tl) * body_lh + item_gap
     total_h -= item_gap
-
     zone_top = ty - 12*mm
     zone_bot = SAFE + 16*mm
     zone_h = zone_top - zone_bot
     y = zone_top - max(0, (zone_h - total_h) / 2)
-
     for b_titre, tl in wrapped:
         if b_titre:
             c.setFillColor(HexColor(C_ORANGE))
@@ -794,7 +910,6 @@ def draw_benefices(c, reassurance, prenom):
             c.drawString(bloc_left, y, wline)
             y -= body_lh
         y -= item_gap
-
     # Footer
     foot_top = SAFE + 24*mm
     c.setStrokeColor(HexColor("#EADFD0"))
@@ -806,31 +921,25 @@ def draw_benefices(c, reassurance, prenom):
     c.drawString(foot_x, foot_top - 8*mm, BRAND_SITE)
     c.setFillColor(HexColor(C_GRIS))
     c.setFont(F_BODY, 8.5)
-    c.drawString(foot_x, foot_top - 14*mm,
-                 "\u00c9dition personnalis\u00e9e \u00b7 Imprim\u00e9 en France \u00b7 2026")
+    c.drawString(foot_x, foot_top - 14*mm, L["footer_edition"])
     c.setFont(F_BODY, 8)
-    c.drawString(foot_x, foot_top - 19*mm,
-                 "Histoire et illustrations g\u00e9n\u00e9r\u00e9es par intelligence artificielle.")
+    c.drawString(foot_x, foot_top - 19*mm, L["footer_ia"])
     c.showPage()
-
-
-def draw_a_propos(c):
+def draw_a_propos(c, L=None):
     """Page debut : l'histoire de Piklo (mot du fondateur)."""
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-
     # En-tete commun
-    ty = draw_titre_editorial(c, "L'HISTOIRE DE PIKLO",
-                              "Tout a commenc\u00e9 avec Nael.", PAGE - 30*mm,
+    ty = draw_titre_editorial(c, L["apropos_surtitre"],
+                              L["apropos_titre"], PAGE - 30*mm,
                               titre_size=26)
-
     body_x = SAFE + 12*mm
     body_w = PAGE - 2 * (SAFE + 12*mm)
     body_size = 13
     body_lh = body_size * 1.55
     y = ty - 14*mm
-
     def _para(segments, size, lh, italic=False, color_all=None,
               x_start=None, w_max=None):
         nonlocal y
@@ -865,16 +974,11 @@ def draw_a_propos(c):
                 c.drawString(x, y, w)
                 x += c.stringWidth(w, f, size) + space_w
             y -= lh
-
     # Paragraphe 1
-    _para([("\u00c0 deux ans, mon fils avait peur du loup le soir. Pour le rassurer, on lui r\u00e9p\u00e9tait que nos deux chats, ", False),
-           ("Moon", True), (" et ", False), ("Naya", True),
-           (", veillaient sur lui.", False)], body_size, body_lh)
-
+    _para(L["apropos_p1"], body_size, body_lh)
     # Citation : bloc avec barre verticale orange a gauche
     y -= 7*mm
-    quote = ("Une nuit, je me suis dit : et si je lui offrais une histoire o\u00f9 "
-             "ce sont vraiment eux, ses gardiens \u00e0 lui, qui le prot\u00e8gent ?")
+    quote = L["apropos_quote"]
     quote_x = body_x + 6*mm
     quote_w = body_w - 6*mm
     q_size = 14
@@ -889,18 +993,12 @@ def draw_a_propos(c):
     for line in q_lines:
         c.drawString(quote_x, y, line)
         y -= q_size * 1.5
-
     # Paragraphe 2
     y -= 4*mm
-    _para([("Cr\u00e9atif passionn\u00e9 de nouvelles technologies, j'ai voulu donner \u00e0 chaque enfant ce que je cherchais pour le mien : un livre o\u00f9 il est le h\u00e9ros, entour\u00e9 de ce qui le rassure, dans une histoire qui lui ressemble vraiment.", False)],
-          body_size, body_lh)
-
+    _para(L["apropos_p2"], body_size, body_lh)
     # Paragraphe 3
     y -= 4*mm
-    _para([("Piklo", True),
-           (" est n\u00e9 de cette id\u00e9e simple. Que chaque enfant puisse se reconna\u00eetre, page apr\u00e8s page, et grandir un peu plus \u00e0 chaque lecture.", False)],
-          body_size, body_lh)
-
+    _para(L["apropos_p3"], body_size, body_lh)
     # Signature : filet + medaillon Piklo + nom, place sous le dernier paragraphe
     y -= 10*mm
     c.setStrokeColor(HexColor("#EADFD0"))
@@ -919,67 +1017,57 @@ def draw_a_propos(c):
     y -= 6*mm
     c.setFillColor(HexColor(C_GRIS))
     c.setFont(F_BODY, 10)
-    role = "Fondateur de Piklo"
+    role = L["apropos_role"]
     c.drawString(cx - c.stringWidth(role, F_BODY, 10)/2, y, role)
-
     c.showPage()
-
-
-def draw_souvenir(c, prenom=None):
+def draw_souvenir(c, prenom=None, L=None):
     """Page fin : 'Le souvenir de cette lecture' a completer a la main."""
+    L = L or LOCALE["fr"]
     _start_interior(c)
     cx = PAGE / 2
     _bg(c, C_CREME)
-    prenom_txt = prenom or "ton enfant"
-
+    prenom_txt = prenom or L["enfant_tu"]
     # En-tete commun (remonte pour liberer de la place en bas)
-    ty = draw_titre_editorial(c, "RIEN QU'\u00c0 NOUS",
-                              "Le souvenir de cette lecture", PAGE - 22*mm,
+    ty = draw_titre_editorial(c, L["souvenir_surtitre"],
+                              L["souvenir_titre"], PAGE - 22*mm,
                               titre_size=24)
-
     fx = SAFE + 12*mm
     fw = PAGE - 2 * (SAFE + 12*mm)
     label_size = 11
     line_color = "#D8C9B6"
     y = ty - 10*mm
-
     def _ligne(x, y_base, w):
         c.setStrokeColor(HexColor(line_color))
         c.setLineWidth(0.6)
         c.setDash(1, 2)
         c.line(x, y_base, x + w, y_base)
         c.setDash()
-
     def _label(txt, x, y_base):
         c.setFillColor(HexColor("#8A7E70"))
         c.setFont(F_BODY_B, label_size)
         c.drawString(x, y_base, txt)
         return c.stringWidth(txt, F_BODY_B, label_size)
-
     # Ligne 1 : date (gauche) + age (droite)
     half = (fw - 8*mm) / 2
-    _label("Premi\u00e8re lecture le", fx, y)
+    _label(L["souvenir_date"], fx, y)
     _ligne(fx, y - 7*mm, half)
     age_x = fx + half + 8*mm
-    lab_age = _label(f"{prenom_txt} avait", age_x, y)
+    lab_age = _label(L["souvenir_age"].format(prenom=prenom_txt), age_x, y)
     _ligne(age_x, y - 7*mm, half - 12*mm)
     c.setFillColor(HexColor("#8A7E70"))
     c.setFont(F_BODY_B, label_size)
-    c.drawString(age_x + half - 10*mm, y - 7*mm, "ans")
-
+    c.drawString(age_x + half - 10*mm, y - 7*mm, L["souvenir_ans"])
     # Ligne 2 : lu par
     y -= 18*mm
-    _label("Lu par", fx, y)
+    _label(L["souvenir_lupar"], fx, y)
     _ligne(fx, y - 7*mm, fw)
-
     # Bloc passage prefere (2 lignes)
     y -= 18*mm
-    _label("Son passage pr\u00e9f\u00e9r\u00e9", fx, y)
+    _label(L["souvenir_passage"], fx, y)
     y -= 10*mm
     _ligne(fx, y, fw)
     y -= 9*mm
     _ligne(fx, y, fw)
-
     # Bloc petit mot : encadre creme arrondi, 4 lignes
     y -= 12*mm
     box_top = y
@@ -989,7 +1077,7 @@ def draw_souvenir(c, prenom=None):
     c.roundRect(fx, box_bot, fw, box_h, 4*mm, fill=1, stroke=0)
     c.setFillColor(HexColor(C_ORANGE))
     c.setFont(F_BODY_B, label_size)
-    c.drawString(fx + 6*mm, box_top - 11*mm, "Un petit mot \u00e0 garder toute la vie")
+    c.drawString(fx + 6*mm, box_top - 11*mm, L["souvenir_mot"])
     # 4 lignes reparties dans la hauteur restante du bloc
     first_line = box_top - 22*mm
     last_line = box_bot + 10*mm
@@ -999,43 +1087,33 @@ def draw_souvenir(c, prenom=None):
     for _ in range(n_lines):
         _ligne(fx + 6*mm, ly, fw - 12*mm)
         ly -= step
-
     c.showPage()
-
-
-
-
 # ── Wraparound couverture ─────────────────────────────────────────────────────
-
-def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
+def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None):
+    L = L or LOCALE["fr"]
     # Fond creme
     c.setFillColor(HexColor(C_CREME))
     c.rect(0, 0, WRAP_W, WRAP_H, fill=1, stroke=0)
-
     fx  = CONTENT_FRONT_X_MM * mm
     fy  = (246.0 - CONTENT_FRONT_Y_MM - CONTENT_FRONT_H_MM) * mm
     fw  = CONTENT_FRONT_W_MM * mm
     fh  = CONTENT_FRONT_H_MM * mm
     fcx = fx + fw / 2
-
     bx  = CONTENT_BACK_X_MM * mm
     by  = (246.0 - CONTENT_BACK_Y_MM - CONTENT_BACK_H_MM) * mm
     bw  = CONTENT_BACK_W_MM * mm
     bh  = CONTENT_BACK_H_MM * mm
     bcx = bx + bw / 2
-
     sx  = SPINE_X_MM * mm
     sy  = by
     sw  = SPINE_W_MM * mm
     sh  = bh
-
     # ── Couverture avant ──────────────────────────────────────────────────────
     if img_path_front and os.path.exists(img_path_front):
         c.drawImage(img_path_front, fx, fy, width=fw, height=fh,
                     preserveAspectRatio=False)
     else:
         _draw_placeholder(c, fx, fy, fw, fh)
-
     scrim_h = fh * 0.46
     bands = 60
     bh_band = scrim_h / bands
@@ -1044,7 +1122,6 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
         alpha = 0.86 * (1 - frac) ** 1.6
         c.setFillColor(Color(28/255, 17/255, 9/255, alpha=alpha))
         c.rect(fx, fy + i * bh_band, fw, bh_band + 1.2, fill=1, stroke=0)
-
     top_h = fh * 0.18
     tbands = 30
     tbh = top_h / tbands
@@ -1053,14 +1130,11 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
         alpha = 0.42 * (1 - frac) ** 1.6
         c.setFillColor(Color(34/255, 22/255, 12/255, alpha=alpha))
         c.rect(fx, fy + fh - (i+1) * tbh, fw, tbh + 1.2, fill=1, stroke=0)
-
     safe_f = SAFE * 0.6
     draw_piklo_mark(c, fx + safe_f, fy + fh - 18*mm,
                     box=8*mm, gap=2.5*mm, label_color=C_CREME, label_size=16)
-
-    draw_tracked(c, "UNE HISTOIRE PERSONNALISEE", F_BODY_B, 7, C_SURTITRE,
+    draw_tracked(c, L["cover_surtitre"], F_BODY_B, 7, C_SURTITRE,
                  fcx, fy + 26*mm, 2.0)
-
     title_size = 28
     max_w = fw - 2 * safe_f
     tlines = wrap_text(c, titre, F_TITLE, title_size, max_w)
@@ -1075,15 +1149,12 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
         lw = c.stringWidth(line, F_TITLE, title_size)
         c.drawString(fcx - lw / 2, ty, line)
         ty -= line_h
-
     bar_w = 12 * mm
     c.setFillColor(HexColor(C_ORANGE))
     c.roundRect(fcx - bar_w/2, fy + 11*mm, bar_w, 1.0*mm, 0.5*mm, fill=1, stroke=0)
-
     # ── Quatrieme de couverture ───────────────────────────────────────────────
     c.setFillColor(HexColor(C_CREME))
     c.rect(bx, by, bw, bh, fill=1, stroke=0)
-
     box_b = 13 * mm
     lsize_b = 27
     lw_b = c.stringWidth(BRAND_NAME, F_TITLE, lsize_b)
@@ -1091,12 +1162,10 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
     gw_b = box_b + gap_b + lw_b
     draw_piklo_mark(c, bcx - gw_b / 2, by + bh - 34*mm,
                     box=box_b, gap=gap_b, label_color=C_ORANGE, label_size=lsize_b)
-
-    draw_tracked(c, "L'HISTOIRE", F_BODY_B, 10, C_SURTITRE, bcx, by + bh - 52*mm, 3.0)
-
+    draw_tracked(c, L["cover_back_surtitre"], F_BODY_B, 10, C_SURTITRE, bcx, by + bh - 52*mm, 3.0)
     reassurance = (histoire.get("reassurance") or {}) if histoire else {}
     univers = reassurance.get("univers") or {}
-    accroche = (univers.get("titre") or "Une histoire rien qu'\u00e0 lui").strip()
+    accroche = (univers.get("titre") or L["cover_accroche_defaut"]).strip()
     acc_size = 28
     max_w_b = bw - 2 * (SAFE + 6*mm)
     acc_lines = wrap_text(c, accroche, F_TITLE, acc_size, max_w_b)
@@ -1110,7 +1179,6 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
         lw = c.stringWidth(line, F_TITLE, acc_size)
         c.drawString(bcx - lw / 2, ay, line)
         ay -= acc_size * 1.16
-
     univers_texte = univers.get("texte")
     if univers_texte:
         c.setFillColor(HexColor("#7C7064"))
@@ -1123,9 +1191,8 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
             py -= 13 * 1.55
     else:
         py = ay
-
     if prenom:
-        mention = "Une histoire cr\u00e9\u00e9e sp\u00e9cialement pour "
+        mention = L["cover_mention"]
         msize = 12
         mi_w = c.stringWidth(mention, F_BODY_B, msize)
         mp_w = c.stringWidth(prenom, F_BODY_B, msize)
@@ -1141,7 +1208,6 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
         c.setFillColor(HexColor(C_ORANGE))
         c.drawString(start_x + mi_w, block_y, prenom)
         c.circle(start_x + total_w + dot_gap, block_y + msize * 0.32, 1.6, fill=1, stroke=0)
-
     foot_top_b = by + 26*mm
     c.setStrokeColor(HexColor("#EADFD0"))
     c.setLineWidth(0.7)
@@ -1151,15 +1217,11 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
     c.drawString(bx + 6*mm, foot_top_b - 9*mm, BRAND_SITE)
     c.setFillColor(HexColor(C_GRIS))
     c.setFont(F_BODY, 9)
-    c.drawString(bx + 6*mm, foot_top_b - 15*mm,
-                 "\u00c9dition personnalis\u00e9e \u00b7 Imprim\u00e9 en France \u00b7 2026")
+    c.drawString(bx + 6*mm, foot_top_b - 15*mm, L["footer_edition"])
     c.setFont(F_BODY, 8.5)
-    c.drawString(bx + 6*mm, foot_top_b - 20*mm,
-                 "Illustrations g\u00e9n\u00e9r\u00e9es par intelligence artificielle.")
-
+    c.drawString(bx + 6*mm, foot_top_b - 20*mm, L["footer_ia_court"])
     c.setFillColor(HexColor(C_ORANGE))
     c.rect(sx, sy, sw, sh, fill=1, stroke=0)
-
     c.saveState()
     c.translate(sx + sw/2, sy + sh/2)
     c.rotate(90)
@@ -1169,22 +1231,22 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None):
     stw = c.stringWidth(spine_txt, F_TITLE, 5)
     c.drawString(-stw/2, -1.5, spine_txt)
     c.restoreState()
-
     c.showPage()
-
 # ── Assemblage ────────────────────────────────────────────────────────────────
-
 def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
     if histoire is None:
         histoire = fetch_histoire(histoire_id)
     pages    = fetch_pages(histoire_id)
     titre    = histoire.get("titre", "Mon livre")
+    # Langue d'habillage : histoire.contenu.langue (repli fr). Le contenu de
+    # l'histoire est deja localise en amont.
+    contenu_h = histoire.get("contenu") or {}
+    langue    = contenu_h.get("langue", "fr")
+    L         = _loc(langue)
     # Nombre de scenes dynamique : 12 (0-3 ans) ou 16 (3-6 ans), plafond de securite 24.
     pages_ok = [p for p in pages if p.get("image_url")][:24]
-
     if not pages_ok:
         raise ValueError("Aucune page avec image_url trouvee.")
-
     try:
         idx = int(palette_id)
     except (TypeError, ValueError):
@@ -1192,11 +1254,9 @@ def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
     if idx < 0 or idx >= len(PALETTE):
         idx = PALETTE_DEFAUT
     bg_hex, fg_hex = PALETTE[idx]
-
     prenom      = _prenom_affiche(histoire.get("personnage_principal"))
     dedicace    = histoire.get("dedicace")
     reassurance = histoire.get("reassurance") or {}
-
     with tempfile.TemporaryDirectory() as tmp:
         img_paths = {}
         for page in pages_ok:
@@ -1208,84 +1268,68 @@ def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
             )
             _download_image(real_url, path)
             img_paths[pid] = path
-
         # PDF interieur
         interior_path = os.path.join(tmp, "interior.pdf")
         c = canvas.Canvas(interior_path, pagesize=(PAGE_FULL, PAGE_FULL))
-
         draw_endpaper(c)                                         # p.1
         draw_faux_titre(c, titre)                                # p.2
-        draw_a_propos(c)                                         # p.3 (histoire de Piklo)
-        draw_dedicace(c, dedicace, prenom)                       # p.4
+        draw_a_propos(c, L)                                      # p.3 (histoire de Piklo)
+        draw_dedicace(c, dedicace, prenom, L)                    # p.4
         for page in pages_ok:                                    # p.5-28
             draw_text_page(c, page.get("legende", ""), bg_hex, fg_hex)
             draw_image_page(c, img_paths[page["id"]])
-        draw_pourquoi_sur_mesure(c, reassurance, prenom)         # p.29
-        draw_marketing(c, tmp)                                   # p.30
-        draw_benefices(c, reassurance, prenom)                   # p.31
-        draw_souvenir(c, prenom)                                 # p.32 (rien qu'a nous)
+        draw_pourquoi_sur_mesure(c, reassurance, prenom, L)      # p.29
+        draw_marketing(c, tmp, L)                                # p.30
+        draw_benefices(c, reassurance, prenom, L)                # p.31
+        draw_souvenir(c, prenom, L)                              # p.32 (rien qu'a nous)
         draw_endpaper(c)                                         # p.33
         draw_endpaper(c)                                         # p.34 (total = 34 reelles, Gelato voit 35)
-
         c.save()
-
         # PDF couverture wraparound
         cover_path = os.path.join(tmp, "cover.pdf")
         cc = canvas.Canvas(cover_path, pagesize=(WRAP_W, WRAP_H))
         draw_wraparound(cc, titre, img_paths[pages_ok[0]["id"]],
-                        histoire=histoire, prenom=prenom)
+                        histoire=histoire, prenom=prenom, L=L)
         cc.save()
-
         with open(interior_path, "rb") as f:
             interior_bytes = f.read()
         with open(cover_path, "rb") as f:
             cover_bytes = f.read()
-
         pdf_url   = upload_pdf(interior_bytes,
                                f"{histoire_id}_p{idx}_interior.pdf")
         cover_url = upload_pdf(cover_bytes,
                                f"{histoire_id}_p{idx}_cover.pdf")
-
     save_pdf_cache(histoire_id,
                    histoire.get("contenu") or {},
                    pdf_url, cover_url, idx)
     return pdf_url, cover_url, idx
-
 # ── Routes ────────────────────────────────────────────────────────────────────
-
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok"})
-
-
 @app.route("/generate-pdf", methods=["POST"])
 def generate_pdf():
     if API_SECRET:
         if request.headers.get("X-API-Secret", "") != API_SECRET:
             return jsonify({"error": "Unauthorized"}), 401
-
     data = request.get_json()
     if not data or "histoire_id" not in data:
         return jsonify({"error": "histoire_id requis"}), 400
-
     histoire_id = data["histoire_id"]
     palette_id  = data.get("palette_id", PALETTE_DEFAUT)
     force       = bool(data.get("force", False))
-
     try:
         wanted = int(palette_id)
     except (TypeError, ValueError):
         wanted = PALETTE_DEFAUT
     if wanted < 0 or wanted >= len(PALETTE):
         wanted = PALETTE_DEFAUT
-
     try:
         histoire = fetch_histoire(histoire_id)
         contenu  = histoire.get("contenu") or {}
         cached_pdf   = contenu.get("pdf_url")
         cached_cover = contenu.get("cover_url")
         cached_pal   = contenu.get("pdf_palette_id")
-
         if not force and cached_pdf and cached_cover and cached_pal == wanted:
             return jsonify({
                 "pdf_url":     cached_pdf,
@@ -1293,7 +1337,6 @@ def generate_pdf():
                 "histoire_id": histoire_id,
                 "cached":      True,
             })
-
         pdf_url, cover_url, used_palette = assembler_pdf_gelato(
             histoire_id, palette_id=wanted, histoire=histoire
         )
@@ -1307,8 +1350,6 @@ def generate_pdf():
         return jsonify({"error": str(e)}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
-
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
