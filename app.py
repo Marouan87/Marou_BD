@@ -613,20 +613,42 @@ def draw_dedicace(c, dedicace_texte, prenom=None, L=None):
 def draw_text_page(c, legende, bg_hex, fg_hex):
     _start_interior(c)
     _bg(c, bg_hex)
-    c.setFillColor(HexColor(fg_hex))
-    c.setFont(TEXT_FONT, TEXT_SIZE)
-    available_w = PAGE - 2 * TEXT_MARGIN_X
-    lines = wrap_text(c, legende or "", TEXT_FONT, TEXT_SIZE, available_w)
-    if not lines:
+    texte = (legende or "").strip()
+    if not texte:
         c.showPage()
         return
-    line_height = TEXT_SIZE * 1.8
-    cap = TEXT_SIZE * 0.70
-    visual_h = (len(lines) - 1) * line_height + cap
-    first_baseline = PAGE / 2 + visual_h / 2 - cap
+
+    c.setFillColor(HexColor(fg_hex))
+    available_w = PAGE - 2 * TEXT_MARGIN_X
+    # Hauteur utile : on garde des marges haut/bas pour ne jamais toucher le bord.
+    marge_v = 24 * mm
+    available_h = PAGE - 2 * marge_v
+
+    # Taille adaptative : on garde 22 pt pour les textes courts (0-3 / 3-6) et on
+    # reduit progressivement pour les textes longs (6-9), plancher 13 pt, afin
+    # que le bloc tienne toujours dans la hauteur de la page.
+    size = TEXT_SIZE
+    min_size = 13
+    while size > min_size:
+        lines = wrap_text(c, texte, TEXT_FONT, size, available_w)
+        line_height = size * 1.8
+        cap = size * 0.70
+        block_h = (len(lines) - 1) * line_height + cap
+        if block_h <= available_h:
+            break
+        size -= 1
+
+    # Metriques finales (taille retenue) + centrage vertical.
+    lines = wrap_text(c, texte, TEXT_FONT, size, available_w)
+    line_height = size * 1.8
+    cap = size * 0.70
+    block_h = (len(lines) - 1) * line_height + cap
+    first_baseline = PAGE / 2 + block_h / 2 - cap
+
+    c.setFont(TEXT_FONT, size)
     for i, line in enumerate(lines):
         y = first_baseline - i * line_height
-        text_w = c.stringWidth(line, TEXT_FONT, TEXT_SIZE)
+        text_w = c.stringWidth(line, TEXT_FONT, size)
         x = (PAGE - text_w) / 2
         c.drawString(x, y, line)
     c.showPage()
