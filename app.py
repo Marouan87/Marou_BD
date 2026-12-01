@@ -423,6 +423,14 @@ def _prenom_affiche(valeur):
             debut_mot = True
     return "".join(out)
 def wrap_text(c, text, font, size, max_width):
+    # Respecte les retours a la ligne explicites (\n) : chaque ligne du texte
+    # est coupee separement, les lignes vides sont ignorees.
+    if "\n" in (text or ""):
+        out = []
+        for part in text.split("\n"):
+            if part.strip():
+                out.extend(wrap_text(c, part.strip(), font, size, max_width))
+        return out
     words = text.split()
     lines, current = [], ""
     for word in words:
@@ -1375,3 +1383,4 @@ def generate_pdf():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
+
