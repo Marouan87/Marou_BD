@@ -20,6 +20,9 @@ histoire.contenu.langue (repli 'fr'). Le contenu de l'histoire (titre, legendes,
 reassurance) est deja traduit en amont (app Next.js) et n'est pas retraduit ici.
 """
 import os
+import re
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import UUID
 import io
 import json
 import requests
@@ -487,9 +490,44 @@ def _prepare_image(content, path):
     if img.size[0] < TARGET_PX:
         img = img.resize((TARGET_PX, TARGET_PX), PILImage.LANCZOS)
     img.save(path, format="JPEG", quality=95, dpi=(300, 300))
+def _page_image_source(histoire_id, page):
+    """Select the current object in our own image bucket, never a remote host."""
+    livre = str(UUID(str(histoire_id)))
+    scene = str(UUID(str(page["id"])))
+    value = page.get("image_url")
+    if not isinstance(value, str) or len(value) > 2048:
+        raise ValueError("Image source non reconnue.")
+    source = urlsplit(value)
+    if source.scheme != "https" or not source.hostname or source.username is not None or source.password is not None:
+        raise ValueError("Image source non reconnue.")
+    racine = "/storage/v1/object/public/images/"
+    prefix = racine + livre + "/"
+    if source.path == racine + scene + ".png":
+        # Legacy storage used the unique page ID at the bucket root.
+        # The REST page list above is already filtered by the requested book.
+        prefix, objet = racine, scene + ".png"
+    elif source.path.startswith(prefix):
+        objet = source.path[len(prefix):]
+        if not re.fullmatch(re.escape(scene) + r"(?:-[A-Za-z0-9_-]{1,140})?\.(?:png|jpg|jpeg|webp)", objet):
+            raise ValueError("Image source hors de la page.")
+    else:
+        raise ValueError("Image source hors stockage du livre.")
+    # The database may contain a branded alias for the same storage. Use the
+    # configured trusted origin, not the host read from the database. Keep only
+    # the known cache version parameter, never forward arbitrary query values.
+    versions = parse_qs(source.query, max_num_fields=12).get("v", [])
+    suffix = ""
+    if len(versions) == 1 and re.fullmatch(r"[A-Za-z0-9T:+. -]{1,64}", versions[0]):
+        suffix = "?" + urlencode({"v": versions[0]})
+    return SUPABASE_URL.rstrip("/") + prefix + objet + suffix
+
+
 def _download_image(url, path):
-    print(f"Downloading: {url}", flush=True)
-    r = requests.get(url, timeout=30)
+    # A redirect or missing current object must stop rendering, not fall back
+    # silently to an old asset. No auth header is sent for public objects.
+    r = requests.get(url, timeout=30, allow_redirects=False)
+    if 300 <= r.status_code < 400:
+        raise ValueError("Redirection inattendue pour une image du livre.")
     r.raise_for_status()
     _prepare_image(r.content, path)
 def _draw_placeholder(c, x, y, w, h, color=C_ORANGE):
@@ -1318,10 +1356,7 @@ def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
         for page in pages_ok:
             pid  = page["id"]
             path = os.path.join(tmp, f"{pid}.jpg")
-            real_url = (
-                f"{SUPABASE_URL}/storage/v1/object/public/"
-                f"images/{histoire_id}/{pid}.png"
-            )
+            real_url = _page_image_source(histoire_id, page)
             _download_image(real_url, path)
             img_paths[pid] = path
         # PDF interieur
