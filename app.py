@@ -1167,17 +1167,43 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
                  fcx, fy + 26*mm, 2.0)
     title_size = 28
     max_w = fw - 2 * safe_f
-    tlines = wrap_text(c, titre, F_TITLE, title_size, max_w)
+    jo = titre == "Japon" or any(titre.endswith(espace + "Japon") for espace in (" ", "\u00a0", "\u202f"))
+    contenu_titre = (histoire or {}).get("contenu") or {}
+    flag_jp = isinstance(contenu_titre, dict) and contenu_titre.get("cover_title_flag") == "jp" and jo
+    def title_lines(size):
+        lines = wrap_text(c, titre, F_TITLE, size, max_w)
+        if not flag_jp:
+            return lines
+        flag_space = size * (0.23 + 1.08)
+        if not lines or c.stringWidth(lines[-1], F_TITLE, size) + flag_space <= max_w:
+            return lines
+        prefix = titre[:-len("Japon")].rstrip()
+        return (wrap_text(c, prefix, F_TITLE, size, max_w) if prefix else []) + ["Japon"]
+    tlines = title_lines(title_size)
     while len(tlines) > 2 and title_size > 18:
         title_size -= 2
-        tlines = wrap_text(c, titre, F_TITLE, title_size, max_w)
+        tlines = title_lines(title_size)
     c.setFillColor(HexColor(C_CREME))
     c.setFont(F_TITLE, title_size)
     line_h = title_size * 1.12
     ty = fy + 18*mm + (len(tlines) - 1) * line_h
-    for line in tlines:
+    for index, line in enumerate(tlines):
+        suffix_jp = flag_jp and index == len(tlines) - 1
         lw = c.stringWidth(line, F_TITLE, title_size)
-        c.drawString(fcx - lw / 2, ty, line)
+        h_flag = title_size * 0.72
+        w_flag = h_flag * 1.5
+        gap_flag = title_size * 0.23
+        x = fcx - (lw + (gap_flag + w_flag if suffix_jp else 0)) / 2
+        c.drawString(x, ty, line)
+        if suffix_jp:
+            c.saveState()
+            c.setFillColor(HexColor('#fffdfa'))
+            c.setStrokeColor(HexColor('#ded9d0'))
+            c.setLineWidth(0.4)
+            c.rect(x + lw + gap_flag, ty, w_flag, h_flag, stroke=1, fill=1)
+            c.setFillColor(HexColor('#bc002d'))
+            c.circle(x + lw + gap_flag + w_flag/2, ty + h_flag/2, h_flag*0.3, stroke=0, fill=1)
+            c.restoreState()
         ty -= line_h
     bar_w = 12 * mm
     c.setFillColor(HexColor(C_ORANGE))
