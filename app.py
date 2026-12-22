@@ -31,6 +31,8 @@ import qrcode
 from flask import Flask, request, jsonify
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from functools import lru_cache
 from reportlab.lib.colors import HexColor, Color
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -368,7 +370,7 @@ def fetch_histoire(histoire_id):
         headers=HEADERS,
         params={
             "id": f"eq.{histoire_id}",
-            "select": "id,titre,theme,contenu,reassurance,personnage_principal,dedicace",
+            "select": "id,titre,theme,contenu,reassurance,personnage_principal,dedicace,texte_revision",
         },
     )
     r.raise_for_status()
@@ -396,18 +398,21 @@ def upload_pdf(pdf_bytes, filename):
     )
     r.raise_for_status()
     return f"{SUPABASE_URL}/storage/v1/object/public/pdfs/{filename}"
-def save_pdf_cache(histoire_id, contenu, pdf_url, cover_url, palette_id):
-    new_contenu = dict(contenu or {})
-    new_contenu["pdf_url"]        = pdf_url
-    new_contenu["cover_url"]      = cover_url
-    new_contenu["pdf_palette_id"] = palette_id
-    r = requests.patch(
-        f"{SUPABASE_URL}/rest/v1/histoires",
+class TitreModifiePendantRendu(Exception):
+    pass
+
+
+def save_pdf_cache(histoire_id, revision, pdf_url, cover_url, palette_id):
+    r = requests.post(
+        f"{SUPABASE_URL}/rest/v1/rpc/mettre_a_jour_cache_livre",
         headers={**HEADERS, "Content-Type": "application/json"},
-        params={"id": f"eq.{histoire_id}"},
-        data=json.dumps({"contenu": new_contenu}),
+        json={"p_livre": histoire_id, "p_action": "rendu", "p_revision": revision,
+              "p_pdf": pdf_url, "p_couverture": cover_url, "p_palette": palette_id},
     )
     r.raise_for_status()
+    if r.json() is not True:
+        raise TitreModifiePendantRendu()
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def _prenom_affiche(valeur):
     if not valeur:
@@ -1157,6 +1162,23 @@ def draw_souvenir(c, prenom=None, L=None):
         ly -= step
     c.showPage()
 # ── Wraparound couverture ─────────────────────────────────────────────────────
+_DRAPEAUX_DIR = os.path.dirname(os.path.abspath(__file__))
+
+@lru_cache(maxsize=1)
+def _codes_drapeaux():
+    with open(os.path.join(_DRAPEAUX_DIR, "drapeaux-pays.codes.json"), encoding="utf-8") as source:
+        return frozenset(json.load(source))
+
+@lru_cache(maxsize=1)
+def _atlas_drapeaux():
+    with PILImage.open(os.path.join(_DRAPEAUX_DIR, "drapeaux-pays.png")) as source:
+        return source.convert("RGBA")
+
+@lru_cache(maxsize=64)
+def _image_drapeau(code):
+    x, y = ((ord(char) - ord("a")) * dimension for char, dimension in zip(code, (80, 60)))
+    return ImageReader(_atlas_drapeaux().crop((x, y, x + 80, y + 60)))
+
 def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None):
     L = L or LOCALE["fr"]
     # Fond creme
@@ -1207,22 +1229,30 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
     max_w = fw - 2 * safe_f
     contenu_titre = (histoire or {}).get("contenu") or {}
     flag_code = contenu_titre.get("cover_title_flag") if isinstance(contenu_titre, dict) else None
-    flag_word = "Japon" if flag_code == "jp" else "Bénin" if flag_code == "bj" else None
-    title_has_flag = flag_word is not None and (
-        titre == flag_word or any(titre.endswith(espace + flag_word) for espace in (" ", "\u00a0", "\u202f"))
-    )
+    title_has_flag = isinstance(flag_code, str) and flag_code in _codes_drapeaux()
+    legacy_vector = flag_code in ("jp", "bj")
+    ratio_drapeau = 1.5 if legacy_vector else 4 / 3
     def title_lines(size):
         lines = wrap_text(c, titre, F_TITLE, size, max_w)
         if not title_has_flag:
             return lines
-        flag_space = size * (0.23 + 1.08)
+        flag_space = size * (0.23 + 0.72 * ratio_drapeau)
         if not lines or c.stringWidth(lines[-1], F_TITLE, size) + flag_space <= max_w:
             return lines
-        prefix = titre[:-len(flag_word)].rstrip()
-        return (wrap_text(c, prefix, F_TITLE, size, max_w) if prefix else []) + [flag_word]
+        prefix, _, dernier = titre.strip().rpartition(" ")
+        if not dernier or not prefix:
+            return lines
+        return wrap_text(c, prefix, F_TITLE, size, max_w) + [dernier]
     tlines = title_lines(title_size)
     while len(tlines) > 2 and title_size > 18:
         title_size -= 2
+        tlines = title_lines(title_size)
+    # Empêche les longs titres saisis sans espace de sortir de la couverture.
+    longest = max((c.stringWidth(line, F_TITLE, title_size) +
+                   (title_size * (0.23 + 0.72 * ratio_drapeau) if title_has_flag and i == len(tlines) - 1 else 0)
+                   for i, line in enumerate(tlines)), default=0)
+    if longest > max_w:
+        title_size *= max_w / longest
         tlines = title_lines(title_size)
     c.setFillColor(HexColor(C_CREME))
     c.setFont(F_TITLE, title_size)
@@ -1232,7 +1262,7 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
         flag_suffix = title_has_flag and index == len(tlines) - 1
         lw = c.stringWidth(line, F_TITLE, title_size)
         h_flag = title_size * 0.72
-        w_flag = h_flag * 1.5
+        w_flag = h_flag * ratio_drapeau
         gap_flag = title_size * 0.23
         x = fcx - (lw + (gap_flag + w_flag if flag_suffix else 0)) / 2
         c.drawString(x, ty, line)
@@ -1245,7 +1275,7 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
             c.setFillColor(HexColor('#bc002d'))
             c.circle(x + lw + gap_flag + w_flag/2, ty + h_flag/2, h_flag*0.3, stroke=0, fill=1)
             c.restoreState()
-        elif flag_suffix:
+        elif flag_suffix and flag_code == "bj":
             p_x = x + lw + gap_flag
             c.saveState()
             c.setFillColor(HexColor('#008751'))
@@ -1255,6 +1285,8 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
             c.setFillColor(HexColor('#e8112d'))
             c.rect(p_x + w_flag * 0.4, ty, w_flag * 0.6, h_flag / 2, stroke=0, fill=1)
             c.restoreState()
+        elif flag_suffix:
+            c.drawImage(_image_drapeau(flag_code), x + lw + gap_flag, ty, width=w_flag, height=h_flag, mask="auto")
         ty -= line_h
     bar_w = 12 * mm
     c.setFillColor(HexColor(C_ORANGE))
@@ -1399,12 +1431,14 @@ def assembler_pdf_gelato(histoire_id, palette_id=PALETTE_DEFAUT, histoire=None):
             interior_bytes = f.read()
         with open(cover_path, "rb") as f:
             cover_bytes = f.read()
+        revision = histoire.get("texte_revision") or 0
+        cle_revision = f"_r{revision}" if revision else ""
         pdf_url   = upload_pdf(interior_bytes,
-                               f"{histoire_id}_p{idx}_interior.pdf")
+                               f"{histoire_id}_p{idx}{cle_revision}_interior.pdf")
         cover_url = upload_pdf(cover_bytes,
-                               f"{histoire_id}_p{idx}_cover.pdf")
+                               f"{histoire_id}_p{idx}{cle_revision}_cover.pdf")
     save_pdf_cache(histoire_id,
-                   histoire.get("contenu") or {},
+                   revision,
                    pdf_url, cover_url, idx)
     return pdf_url, cover_url, idx
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -1439,6 +1473,7 @@ def generate_pdf():
                 "pdf_url":     cached_pdf,
                 "cover_url":   cached_cover,
                 "histoire_id": histoire_id,
+                "texte_revision": histoire.get("texte_revision") or 0,
                 "cached":      True,
             })
         pdf_url, cover_url, used_palette = assembler_pdf_gelato(
@@ -1448,8 +1483,11 @@ def generate_pdf():
             "pdf_url":     pdf_url,
             "cover_url":   cover_url,
             "histoire_id": histoire_id,
+            "texte_revision": histoire.get("texte_revision") or 0,
             "cached":      False,
         })
+    except TitreModifiePendantRendu:
+        return jsonify({"error": "Le livre a changé. Relancez le téléchargement."}), 409
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
     except Exception as e:
@@ -1457,4 +1495,3 @@ def generate_pdf():
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-
