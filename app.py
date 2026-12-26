@@ -30,6 +30,9 @@ import tempfile
 import qrcode
 from flask import Flask, request, jsonify
 from reportlab.pdfgen import canvas
+from reportlab.graphics import renderPDF
+from reportlab.graphics.shapes import Drawing, Group
+from reportlab.graphics.svgpath import SvgPath
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from functools import lru_cache
@@ -126,8 +129,7 @@ UNIVERS_MARKETING = [
         "url": "https://nrqvexaulphzjtjkczje.supabase.co/storage/v1/object/public/images/Noah_Couv.png",
     },
 ]
-BRAND_SITE = "studiopiklo.com"
-BRAND_NAME = "Piklo"
+BRAND_SITE = "piklostudio.com"
 C_CREME    = "#FFF7EE"
 C_ORANGE   = "#D2774B"
 C_BRUN     = "#38302A"
@@ -461,16 +463,66 @@ def draw_tracked(c, text, font, size, color, center_x, y, tracking):
     for ch, w in zip(text, widths):
         c.drawString(x, y, ch)
         x += w + tracking
-def draw_piklo_mark(c, x, y, box=11*mm, gap=3.2*mm,
-                    label_color=C_CREME, label_size=23, with_label=True):
-    c.setFillColor(HexColor(C_ORANGE))
-    c.roundRect(x, y, box, box, box * 0.32, fill=1, stroke=0)
-    c.setFillColor(HexColor(C_CREME))
-    c.circle(x + box / 2, y + box / 2, box * 0.17, fill=1, stroke=0)
-    if with_label:
-        c.setFillColor(HexColor(label_color))
-        c.setFont(F_TITLE, label_size)
-        c.drawString(x + box + gap, y + (box - label_size * 0.72) / 2, BRAND_NAME)
+# Géométrie vectorielle des SVG de référence du kit Piklo (brand/).
+# Les deux variantes du mot-symbole partagent les mêmes tracés.
+_PIKLO_WORDMARK_RATIO = 852 / 417
+_PIKLO_LETTERS = (
+    "M253 391Q253 371 275 365C306 354 337 351 362 353C420 354 455 393 455 447C455 504 419 548 356 549H320V603Q320 628 286 628Q252 628 252 604Z M319 411V493H340C372 493 387 479 387 451C387 422 370 409 343 409Q329 409 319 411Z",
+    "M505 358C520 351 538 354 550 364Q563 375 554 394C535 433 523 489 529 537C531 558 536 575 547 576Q559 576 560 594C563 617 546 628 522 628C493 629 476 609 469 574C455 504 477 394 505 358Z",
+    "M576 387Q576 354 615 354Q639 354 640 382V501L686 445Q699 430 717 431Q733 432 744 446Q752 458 742 470L692 520L751 589Q761 603 747 616Q721 639 699 619L649 558L639 573V604Q639 628 607 628Q577 628 576 604Z",
+    "M769 390Q769 355 801 354Q834 354 834 377V542Q834 576 843 576Q855 574 858 593C863 618 840 629 814 629Q770 628 769 583Z",
+    "M960 428C1017 428 1062 471 1062 529C1062 584 1018 629 960 629C902 629 859 584 859 529C859 471 903 428 960 428Z M960 482C936 482 922 502 922 529C922 555 937 575 960 575C983 575 998 555 998 529C998 502 983 482 960 482Z",
+)
+_PIKLO_BOOK_STROKE = "M537 253L542 247Q561 257 572 283 M577 286Q599 269 623 272L617 283"
+_PIKLO_BOOK_FILL = "M500 301L522 253Q530 253 546 265Q563 276 574 291Q600 282 622 282Q628 282 631 286L599 326Q568 323 554 332Q546 336 539 327Q527 313 500 301Z"
+_PIKLO_ICON_LETTER = "M48 51C52 48 61 50 64 54C67 58 63 62 61 68C57 77 56 88 59 93C61 95 65 94 65 99C65 104 61 106 54 106C44 106 40 99 39 88C38 76 42 56 48 51Z M23 18Q34 17 43 21Q50 23 54 27Q62 22 73 20Q82 19 91 21L83 41Q74 40 65 43Q58 45 54 47Q49 44 41 43Q34 41 29 41Z"
+_PIKLO_ICON_STROKE = "M54 28V37"
+
+
+@lru_cache(maxsize=16)
+def _piklo_svg_path(data, fill, stroke=None, stroke_width=0, even_odd=False):
+    return SvgPath(data, fillColor=HexColor(fill) if fill else None,
+                   strokeColor=HexColor(stroke) if stroke else None,
+                   strokeWidth=stroke_width, strokeLineCap=1, strokeLineJoin=1,
+                   fillMode=0 if even_odd else 1)
+
+
+def draw_piklo_wordmark(c, x, y, height, on_dark=False):
+    """Place le mot-symbole à (x, y), coin inférieur gauche de son viewBox."""
+    main, accent = ("#FFF6E8", "#EFBD9C") if on_dark else ("#B9502B", "#38291F")
+    c.saveState()
+    try:
+        c.translate(x, y + height)
+        c.scale(height / 417, -height / 417)
+        c.translate(-230, -231)
+        letters = Group(*(_piklo_svg_path(data, accent if i == 1 else main, even_odd=True)
+                          for i, data in enumerate(_PIKLO_LETTERS)))
+        book = Group(_piklo_svg_path(_PIKLO_BOOK_STROKE, None, accent, 4.5),
+                     _piklo_svg_path(_PIKLO_BOOK_FILL, accent))
+        book.translate(-15, -1)
+        letters.add(book)
+        renderPDF.draw(Drawing(852, 417, letters), c, 0, 0)
+    finally:
+        c.restoreState()
+
+
+def draw_piklo_icon(c, x, y, size):
+    """Place l'icône carrée i-livre dans le médaillon intérieur."""
+    c.saveState()
+    try:
+        c.translate(x, y + size)
+        c.scale(size / 114, -size / 114)
+        background = "#B94F2C"
+        c.setFillColor(HexColor(background))
+        c.roundRect(0, 0, 114, 114, 20.3, fill=1, stroke=0)
+        glyph = Group(_piklo_svg_path(_PIKLO_ICON_LETTER, "#FFF4E2"),
+                      _piklo_svg_path(_PIKLO_ICON_STROKE, None, background, 3.7))
+        glyph.translate(2, -3)
+        renderPDF.draw(Drawing(114, 114, glyph), c, 0, 0)
+    finally:
+        c.restoreState()
+
+
 def draw_check(c, cx, cy, r, color=C_ORANGE):
     """Pastille ronde avec une coche blanche, centree sur (cx, cy)."""
     c.setFillColor(HexColor(color))
@@ -604,13 +656,8 @@ def draw_faux_titre(c, titre):
     bar_w = 14 * mm
     c.setFillColor(HexColor(C_ORANGE))
     c.roundRect(cx - bar_w / 2, PAGE - 52*mm, bar_w, 1.2*mm, 0.6*mm, fill=1, stroke=0)
-    box = 9 * mm
-    label_size = 18
-    label_w = c.stringWidth(BRAND_NAME, F_TITLE, label_size)
-    gap = 3 * mm
-    group_w = box + gap + label_w
-    draw_piklo_mark(c, cx - group_w / 2, PAGE - 46*mm,
-                    box=box, gap=gap, label_color=C_ORANGE, label_size=label_size)
+    logo_h = 16 * mm
+    draw_piklo_wordmark(c, cx - logo_h * _PIKLO_WORDMARK_RATIO / 2, PAGE - 46*mm, logo_h)
     title_size = 28
     max_w = PAGE - 2 * (SAFE + 10*mm)
     tlines = wrap_text(c, titre, F_TITLE, title_size, max_w)
@@ -1080,7 +1127,7 @@ def draw_a_propos(c, L=None):
     y -= 9*mm
     # Medaillon Piklo centre
     box = 11*mm
-    draw_piklo_mark(c, cx - box/2, y - box, box=box, with_label=False)
+    draw_piklo_icon(c, cx - box/2, y - box, box)
     y -= box + 9*mm
     # Nom
     c.setFillColor(HexColor(C_BRUN))
@@ -1221,8 +1268,7 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
         c.setFillColor(Color(34/255, 22/255, 12/255, alpha=alpha))
         c.rect(fx, fy + fh - (i+1) * tbh, fw, tbh + 1.2, fill=1, stroke=0)
     safe_f = SAFE * 0.6
-    draw_piklo_mark(c, fx + safe_f, fy + fh - 18*mm,
-                    box=8*mm, gap=2.5*mm, label_color=C_CREME, label_size=16)
+    draw_piklo_wordmark(c, fx + safe_f, fy + fh - 22*mm, 14*mm, on_dark=True)
     draw_tracked(c, L["cover_surtitre"], F_BODY_B, 7, C_SURTITRE,
                  fcx, fy + 26*mm, 2.0)
     title_size = 28
@@ -1294,13 +1340,9 @@ def draw_wraparound(c, titre, img_path_front, histoire=None, prenom=None, L=None
     # ── Quatrieme de couverture ───────────────────────────────────────────────
     c.setFillColor(HexColor(C_CREME))
     c.rect(bx, by, bw, bh, fill=1, stroke=0)
-    box_b = 13 * mm
-    lsize_b = 27
-    lw_b = c.stringWidth(BRAND_NAME, F_TITLE, lsize_b)
-    gap_b = 4 * mm
-    gw_b = box_b + gap_b + lw_b
-    draw_piklo_mark(c, bcx - gw_b / 2, by + bh - 34*mm,
-                    box=box_b, gap=gap_b, label_color=C_ORANGE, label_size=lsize_b)
+    logo_h_b = 20 * mm
+    draw_piklo_wordmark(c, bcx - logo_h_b * _PIKLO_WORDMARK_RATIO / 2,
+                       by + bh - 34*mm, logo_h_b)
     draw_tracked(c, L["cover_back_surtitre"], F_BODY_B, 10, C_SURTITRE, bcx, by + bh - 52*mm, 3.0)
     reassurance = (histoire.get("reassurance") or {}) if histoire else {}
     univers = reassurance.get("univers") or {}
