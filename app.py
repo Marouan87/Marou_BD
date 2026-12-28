@@ -565,7 +565,16 @@ def _page_image_source(histoire_id, page):
         prefix, objet = racine, scene + ".png"
     elif source.path.startswith(prefix):
         objet = source.path[len(prefix):]
-        if not re.fullmatch(re.escape(scene) + r"(?:-[A-Za-z0-9_-]{1,140})?\.(?:png|jpg|jpeg|webp)", objet):
+        # Le nom de l'objet n'est pas impose : des livres anciens stockent leur
+        # image sous un nom de scene ou sous un identifiant qui n'est pas celui
+        # de la page (constate sur 4 livres, dont deux avec commande payee).
+        # On exige seulement un fichier unique, directement dans le dossier du
+        # livre, avec une extension d'image connue : aucun sous-dossier, aucune
+        # traversee de chemin. Le contenu de l'image n'est pas en cause.
+        if not re.fullmatch(
+            r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.(?:png|jpg|jpeg|webp)",
+            objet,
+        ):
             raise ValueError("Image source hors de la page.")
     else:
         raise ValueError("Image source hors stockage du livre.")
